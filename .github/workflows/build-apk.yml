@@ -54,7 +54,7 @@ jobs:
               -dname "CN=CineMate, OU=Mobile, O=CineMate, L=Kolkata, S=WB, C=IN"
           fi
 
-      - name: Ensure valid local PNG icon & build APK
+      - name: Ensure valid local icon & manifest & build APK
         env:
           BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'cinemate123' }}
           BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'cinemate123' }}
@@ -104,15 +104,41 @@ jobs:
               fs.writeFileSync('pwa-512x512.png', png);
             }
             const m = JSON.parse(fs.readFileSync('twa-manifest.json', 'utf8'));
+            const manifest = {
+              name: m.name || 'CineMate',
+              short_name: m.launcherName || 'CineMate',
+              start_url: '/',
+              display: 'standalone',
+              background_color: m.backgroundColor || '#0B0F19',
+              theme_color: m.themeColor || '#0B0F19',
+              icons: [
+                { src: 'http://127.0.0.1:8765/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+                { src: 'http://127.0.0.1:8765/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+              ]
+            };
+            fs.writeFileSync('local-manifest.json', JSON.stringify(manifest, null, 2));
             m.minSdkVersion = 24;
             m.iconUrl = 'http://127.0.0.1:8765/pwa-512x512.png';
             m.maskableIconUrl = 'http://127.0.0.1:8765/pwa-512x512.png';
+            m.webManifestUrl = 'http://127.0.0.1:8765/local-manifest.json';
+            delete m.monochromeIconUrl;
             fs.writeFileSync('twa-manifest.json', JSON.stringify(m, null, 2));
           "
-          python3 -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1 &
+          node -e "
+            const http = require('http'), fs = require('fs');
+            http.createServer((req, res) => {
+              if (req.url && req.url.endsWith('.json')) {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(fs.readFileSync('local-manifest.json'));
+              } else {
+                res.writeHead(200, { 'Content-Type': 'image/png' });
+                res.end(fs.readFileSync('pwa-512x512.png'));
+              }
+            }).listen(8765, '127.0.0.1');
+          " &
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          sleep 2
+          sleep 1
           printf 'y\n%.0s' {1..20} | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json
           printf 'y\n%.0s' {1..20} | bubblewrap build --skipPwaValidation
 
