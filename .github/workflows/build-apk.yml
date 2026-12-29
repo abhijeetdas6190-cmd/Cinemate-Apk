@@ -34,6 +34,10 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          if [ ! -d "$SDK_ROOT/cmdline-tools/latest" ] && [ -n "$SDKMANAGER" ]; then
+            CT_DIR="$(dirname "$(dirname "$SDKMANAGER")")"
+            ln -sfn "$CT_DIR" "$SDK_ROOT/cmdline-tools/latest" || true
+          fi
           { yes || true; } | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           npm install -g @bubblewrap/cli
@@ -140,7 +144,19 @@ jobs:
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
           sleep 1
           printf 'y\n%.0s' {1..20} | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json
-          printf 'y\n%.0s' {1..20} | bubblewrap build --skipPwaValidation
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x ./gradlew
+          COMPILE_SDK=$(grep -Eo 'compileSdk(Version)?[ =]+[0-9]+' app/build.gradle | grep -Eo '[0-9]+' | head -n 1 || true)
+          if [ -n "$COMPILE_SDK" ]; then
+            echo "Ensuring Android platform $COMPILE_SDK is installed..."
+            { yes || true; } | sdkmanager "platforms;android-$COMPILE_SDK" > /dev/null 2>&1 || true
+          fi
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$PWD/android.keystore" \
+            -Pandroid.injected.signing.store.password="$BUBBLEWRAP_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="cinemate" \
+            -Pandroid.injected.signing.key.password="$BUBBLEWRAP_KEY_PASSWORD"
+          ls -lh app/build/outputs/apk/release/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
